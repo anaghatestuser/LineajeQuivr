@@ -1,5 +1,42 @@
 #!/usr/bin/env python3
 """Preview/apply managed settings, or report drift without changing a deployment."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import argparse
 import json
 import math
@@ -28,6 +65,16 @@ UPDATE = '''mutation($serviceId:String!,$environmentId:String!,$input:ServiceIns
 
 
 def execute(args, stdin=None):
+    # LINEAJE: runtime guardrail checks `stdin` as it flows from the agent to system, at a security decision (in execute).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `stdin` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7a9c8ded6c3f9284960993e9b099d5a8f1d086862d376055bee29f7e3f11d58f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7a9c8ded6c3f9284960993e9b099d5a8f1d086862d376055bee29f7e3f11d58f', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 31, 'function': 'execute'}, 'file': 'deploy/railway/infrastructure.py', 'line': 31, 'function': 'execute', 'agent_name': 'execute', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        stdin = _gr_client.enforce(_gr_site, stdin, content_type='application/json', variable_name='stdin', source_file=__file__, before_line=31)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     result = subprocess.run(['railway', *args], input=stdin, capture_output=True, text=True, timeout=45)
     if result.returncode:
         # API and CLI diagnostics may contain credentials; do not echo or persist them.
@@ -48,6 +95,18 @@ def limits(value):
         number = value.get(field)
         if positive_number(number):
             result[key] = str(int(number)) if key == 'memory' else str(number)
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in limits).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f3479868148d804ad0d17b64beffb37f748321de9d931816d999cdacb99c81d4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f3479868148d804ad0d17b64beffb37f748321de9d931816d999cdacb99c81d4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 51, 'function': 'limits'}, 'file': 'deploy/railway/infrastructure.py', 'line': 51, 'function': 'limits', 'agent_name': 'limits', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result
 
 
@@ -71,6 +130,16 @@ class Railway:
         self.available = []
 
     def api(self, query, variables, object_result=False):
+        # LINEAJE: runtime guardrail checks `variables` as it flows from the agent to an external endpoint, before it leaves the application (in Railway.api).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `variables` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bec62cfd154b601887c5931f84683300789934df95ec71a7ee2d59ada7a2bf99'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bec62cfd154b601887c5931f84683300789934df95ec71a7ee2d59ada7a2bf99', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 74, 'function': 'Railway.api'}, 'file': 'deploy/railway/infrastructure.py', 'line': 74, 'function': 'api', 'agent_name': 'Railway', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            variables = _gr_client.enforce(_gr_site, variables, content_type='application/json', variable_name='variables', source_file=__file__, before_line=74)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         response = json.loads(self.run(['api', query, '--variables', json.dumps(variables)]))
         if response.get('errors') or not isinstance(response.get('data'), dict):
             raise RuntimeError('Railway API rejected the infrastructure request')
@@ -151,6 +220,18 @@ class Railway:
                 result = json.loads(lines[0])
                 result['volume_mb'] = int(lines[1]) if len(lines) >= 2 and lines[1].isdigit() else None
                 result['limits'] = infra.observed_resources(lines[2:])
+                # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in Railway.probe).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:b19909d361c3085d3cf222d1227d73c74007d6c933f2c44eacda77b17c7f0d68'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b19909d361c3085d3cf222d1227d73c74007d6c933f2c44eacda77b17c7f0d68', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 154, 'function': 'Railway.probe'}, 'file': 'deploy/railway/infrastructure.py', 'line': 154, 'function': 'probe', 'agent_name': 'Railway', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return result
             values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
             return {'environment': {key: infra.safe_environment(key, values.get(key) or None)
@@ -181,6 +262,18 @@ class Railway:
                 infra.observation(rows, name, 'configured', 'dockerfile_cleared', True, not state.get('dockerfile'))
         for key, value in spec.get('deploy', {}).get('resources', {}).get('limits', {}).items():
             infra.observation(rows, name, 'configured', key, value, state['limits'].get(key))
+        # LINEAJE: runtime guardrail checks `rows` as it flows from the agent to the user interface, before it leaves the application (in Railway.configured_rows).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `rows` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:703d0e70667037b42dfd639376f6b6b686e1837aec12642f94f3b89caf877801'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:703d0e70667037b42dfd639376f6b6b686e1837aec12642f94f3b89caf877801', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 184, 'function': 'Railway.configured_rows'}, 'file': 'deploy/railway/infrastructure.py', 'line': 184, 'function': 'configured_rows', 'agent_name': 'Railway', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            rows = _gr_client.enforce(_gr_site, rows, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return rows
 
     def provider_rows(self, services):
@@ -215,6 +308,18 @@ class Railway:
         result = infra.report(rows)
         if errors:
             result['errors'] = errors
+        # LINEAJE: runtime guardrail checks `result` as it flows from a tool to the user interface, before it leaves the application (in Railway.preview).
+        #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2c9c55dc82bbdfa41fae2bc6ee2ae5e1255ca5699b30b39b58e2dd57783e1c9a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2c9c55dc82bbdfa41fae2bc6ee2ae5e1255ca5699b30b39b58e2dd57783e1c9a', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 218, 'function': 'Railway.preview'}, 'file': 'deploy/railway/infrastructure.py', 'line': 218, 'function': 'preview', 'agent_name': 'Railway', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result
 
     def apply(self, services):
@@ -224,6 +329,16 @@ class Railway:
         states = {name: self.configured(name) for name in self.targets}
         if 'temporal' in self.targets and states['temporal'].get('dockerfile'):
             present = states['temporal'].get('present_variables', set())
+            # LINEAJE: runtime guardrail checks `present` as it flows from an external API to the agent, after the tool returns (in Railway.apply).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `present` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:43c4b99aa92df82963f29414d434ae18168682ca882ae0b85a1dad9dda34bc15'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:43c4b99aa92df82963f29414d434ae18168682ca882ae0b85a1dad9dda34bc15', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 226, 'function': 'Railway.apply'}, 'file': 'deploy/railway/infrastructure.py', 'line': 226, 'function': 'apply', 'agent_name': 'Railway', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                present = _gr_client.enforce(_gr_site, present, content_type='application/json', variable_name='present', source_file=__file__, before_line=226)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             missing = [var for var in REQUIRED_TEMPORAL_POSTGRES_VARS if var not in present]
             if missing:
                 raise ProviderCapError(
@@ -351,11 +466,37 @@ def main():
             if external_write:
                 adapter.targets.pop('weaviate', None)
             adapter.apply(services)
-            print(json.dumps({'status': 'configured', 'next': 'Deploy changed services, initialize-monitoring, then check.'}))
+            _lineaje_payload = json.dumps({'status': 'configured', 'next': 'Deploy changed services, initialize-monitoring, then check.'})
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in main).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:1cc60e74ec7b5f27740d145e1dd50f40878906a07c7e7cc1292e096c298d5a83'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1cc60e74ec7b5f27740d145e1dd50f40878906a07c7e7cc1292e096c298d5a83', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 354, 'function': 'main'}, 'file': 'deploy/railway/infrastructure.py', 'line': 354, 'function': 'main', 'agent_name': 'main', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            print(_lineaje_payload)
             return 0
         if args.command == 'initialize-monitoring':
             adapter.initialize_monitoring()
-            print(json.dumps({'status': 'monitoring_initialized'}))
+            _lineaje_payload = json.dumps({'status': 'monitoring_initialized'})
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in main).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:99708e5892223527217bce4fbb6758cf111ea6b5eb31151a22786e4266dc67cd'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:99708e5892223527217bce4fbb6758cf111ea6b5eb31151a22786e4266dc67cd', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 358, 'function': 'main'}, 'file': 'deploy/railway/infrastructure.py', 'line': 358, 'function': 'main', 'agent_name': 'main', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            print(_lineaje_payload)
             return 0
         if args.command == 'check':
             result = adapter.check(services, external_host=external)
@@ -365,13 +506,62 @@ def main():
             result = adapter.preview(services)
             if external is not None:
                 result.update(infra.report(result['observations'] + infra.external_vector_report(services['weaviate'])['observations']))
-        print(json.dumps(result, indent=2))
+        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to an external endpoint, before it leaves the application (in main).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0e54e01e95e999081a365c2ce0d609df2ad66a868c07bb3c15019147d376fb2e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0e54e01e95e999081a365c2ce0d609df2ad66a868c07bb3c15019147d376fb2e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 368, 'function': 'main'}, 'file': 'deploy/railway/infrastructure.py', 'line': 368, 'function': 'main', 'agent_name': 'main', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            result = _gr_client.enforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=368)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        _lineaje_payload = json.dumps(result, indent=2)
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in main).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a1a3f592738782ed550abb08ca016df1e5b52d30e5e62b389e7b71468fb7d2ec'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a1a3f592738782ed550abb08ca016df1e5b52d30e5e62b389e7b71468fb7d2ec', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 368, 'function': 'main'}, 'file': 'deploy/railway/infrastructure.py', 'line': 368, 'function': 'main', 'agent_name': 'main', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        print(_lineaje_payload)
         return {'match': 0, 'drift': 1, 'unknown': 2}[result['status']]
     except ProviderCapError as error:
-        print(str(error), file=sys.stderr)
+        _lineaje_payload = str(error)
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in main).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7b3edde6e02b5956a8acc9cab08f41a4f42abca68e941831c7137a425da06877'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7b3edde6e02b5956a8acc9cab08f41a4f42abca68e941831c7137a425da06877', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 371, 'function': 'main'}, 'file': 'deploy/railway/infrastructure.py', 'line': 371, 'function': 'main', 'agent_name': 'main', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        print(_lineaje_payload, file=sys.stderr)
         return 2
     except (RuntimeError, ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired):
-        print('Infrastructure request failed; verify the declaration, selectors, authentication and private service access.', file=sys.stderr)
+        _lineaje_payload = 'Infrastructure request failed; verify the declaration, selectors, authentication and private service access.'
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in main).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4c7cd63eb10f31e65a8d0de289a98f4781dfbfa56accca8ac2c5234004e2151d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4c7cd63eb10f31e65a8d0de289a98f4781dfbfa56accca8ac2c5234004e2151d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'deploy/railway/infrastructure.py', 'line': 374, 'function': 'main'}, 'file': 'deploy/railway/infrastructure.py', 'line': 374, 'function': 'main', 'agent_name': 'main', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        print(_lineaje_payload, file=sys.stderr)
         return 2
 
 

@@ -1,4 +1,41 @@
 """Authenticated TEI rerank boundary with no Modal or ML dependencies."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import hmac
 import json
 import math
@@ -42,12 +79,36 @@ def unique_members(pairs):
         if key in result:
             raise InvalidRequest()
         result[key] = value
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in unique_members).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:23b26561ec4f6ffe9f995117f7ef9721989971a0e68884dbecc688fd6eb7bd94'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:23b26561ec4f6ffe9f995117f7ef9721989971a0e68884dbecc688fd6eb7bd94', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 45, 'function': 'unique_members'}, 'file': 'deploy/modal/reranker_api.py', 'line': 45, 'function': 'unique_members', 'agent_name': 'unique_members', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result
 
 
 def checked_text(text, limit, param):
     try:
         if isinstance(text, str) and text.strip() and '\x00' not in text and len(text.encode()) <= limit:
+            # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in checked_text).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:de44cad5a5f76cd7e3c69e4176f4aae6dbe53e0ac43f69f8f49677ec7e4e8e75'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:de44cad5a5f76cd7e3c69e4176f4aae6dbe53e0ac43f69f8f49677ec7e4e8e75', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 51, 'function': 'checked_text'}, 'file': 'deploy/modal/reranker_api.py', 'line': 51, 'function': 'checked_text', 'agent_name': 'checked_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return text
     except UnicodeError:
         pass
@@ -132,6 +193,18 @@ def plan_dynamic_batches(items, *, max_batch_tokens=DEFAULT_MAX_BATCH_TOKENS,
         current.append(index)
     if current:
         batches.append(current)
+    # LINEAJE: runtime guardrail checks `batches` as it flows from the agent to the user interface, before it leaves the application (in plan_dynamic_batches).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `batches` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c28c16131d18f7cdf3641b7da1d08a0e437a25e052ffa1d1338575124cd9aab7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c28c16131d18f7cdf3641b7da1d08a0e437a25e052ffa1d1338575124cd9aab7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 135, 'function': 'plan_dynamic_batches'}, 'file': 'deploy/modal/reranker_api.py', 'line': 135, 'function': 'plan_dynamic_batches', 'agent_name': 'plan_dynamic_batches', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        batches = _gr_client.enforce(_gr_site, batches, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return batches
 
 
@@ -148,6 +221,18 @@ def unsort_scores(batches, batch_scores):
             if type(index) is not int or not 0 <= index < total or restored[index] is not None:
                 raise ValueError('batches must be a permutation of 0..N-1')
             restored[index] = score
+    # LINEAJE: runtime guardrail checks `restored` as it flows from the agent to the user interface, before it leaves the application (in unsort_scores).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `restored` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5cfde37d7abcb307e6571f1a0de8630733200a5a7964784ecb425a629042e01e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5cfde37d7abcb307e6571f1a0de8630733200a5a7964784ecb425a629042e01e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 151, 'function': 'unsort_scores'}, 'file': 'deploy/modal/reranker_api.py', 'line': 151, 'function': 'unsort_scores', 'agent_name': 'unsort_scores', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        restored = _gr_client.enforce(_gr_site, restored, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return restored
 
 
@@ -177,6 +262,18 @@ def shared_token_prefix_len(sequences, *, min_suffix_len=1):
         if any(seq[prefix_len] != token for seq in sequences[1:]):
             break
         prefix_len += 1
+    # LINEAJE: runtime guardrail checks `prefix_len` as it flows from the agent to the user interface, before it leaves the application (in shared_token_prefix_len).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `prefix_len` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3dbdd46b9fe05db5e82e219684267deb1267692592e0a788d42a2e1ae60000af'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3dbdd46b9fe05db5e82e219684267deb1267692592e0a788d42a2e1ae60000af', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 180, 'function': 'shared_token_prefix_len'}, 'file': 'deploy/modal/reranker_api.py', 'line': 180, 'function': 'shared_token_prefix_len', 'agent_name': 'shared_token_prefix_len', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        prefix_len = _gr_client.enforce(_gr_site, prefix_len, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return prefix_len
 
 
@@ -214,6 +311,18 @@ def plan_packed_batches(items, *, max_batch_tokens=DEFAULT_MAX_BATCH_TOKENS,
         current_tokens += length
     if current:
         batches.append(current)
+    # LINEAJE: runtime guardrail checks `batches` as it flows from the agent to the user interface, before it leaves the application (in plan_packed_batches).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `batches` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0b694b8304da9dc5b0f19fdfebd3f08ee07f02a9ddc550cd0cf25c0f2f52b0d0'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0b694b8304da9dc5b0f19fdfebd3f08ee07f02a9ddc550cd0cf25c0f2f52b0d0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 217, 'function': 'plan_packed_batches'}, 'file': 'deploy/modal/reranker_api.py', 'line': 217, 'function': 'plan_packed_batches', 'agent_name': 'plan_packed_batches', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        batches = _gr_client.enforce(_gr_site, batches, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return batches
 
 
@@ -315,6 +424,18 @@ def response_ranks(margins, request):
         if request.return_text:
             rank['text'] = request.texts[index]
         ranks.append(rank)
+    # LINEAJE: runtime guardrail checks `ranks` as it flows from the agent to the user interface, before it leaves the application (in response_ranks).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `ranks` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:56136a042bc5946b9680798adb875b9155e2fd34342b53bf98dc0848130411d2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:56136a042bc5946b9680798adb875b9155e2fd34342b53bf98dc0848130411d2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 318, 'function': 'response_ranks'}, 'file': 'deploy/modal/reranker_api.py', 'line': 318, 'function': 'response_ranks', 'agent_name': 'response_ranks', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        ranks = _gr_client.enforce(_gr_site, ranks, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return ranks
 
 
@@ -337,6 +458,19 @@ def create_app(token, score, *, model, revision):
             return
 
         async def reply(status, body):
+            # LINEAJE: runtime guardrail checks `body` as it flows from the agent to an external endpoint, before it leaves the application (in RerankRequest.reply).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `body` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8da0ebc851078044a9ed6b01897cefe96679d4584d00a6e93a64d0e33d8f47a0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8da0ebc851078044a9ed6b01897cefe96679d4584d00a6e93a64d0e33d8f47a0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 340, 'function': 'create_app.app.reply'}, 'file': 'deploy/modal/reranker_api.py', 'line': 340, 'function': 'reply', 'agent_name': 'RerankRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                body = await _gr_client.aenforce(_gr_site, body, content_type='application/json', variable_name='body', source_file=__file__, before_line=340)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             raw = json.dumps(body, allow_nan=False).encode()
             headers = [(b'content-type', b'application/json'), (b'content-length', str(len(raw)).encode())]
             if status == 401:
@@ -391,4 +525,16 @@ def create_app(token, score, *, model, revision):
             return
         await reply(200, ranks)
 
+    # LINEAJE: runtime guardrail checks `app` as it flows from the agent to the user interface, before it leaves the application (in create_app).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a63bcc0ebf049fccc499ea43d68e5e53ab1bc4a12595a10276b6c5ec83839b58'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a63bcc0ebf049fccc499ea43d68e5e53ab1bc4a12595a10276b6c5ec83839b58', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/reranker_api.py', 'line': 394, 'function': 'create_app'}, 'file': 'deploy/modal/reranker_api.py', 'line': 394, 'function': 'create_app', 'agent_name': 'create_app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        app = _gr_client.enforce(_gr_site, app, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return app

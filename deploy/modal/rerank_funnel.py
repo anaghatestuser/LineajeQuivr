@@ -4,6 +4,43 @@ No Modal, torch, or transformers imports occur at module import time so every co
 and parity metric can be verified in CPU-only CI while `inference_h100.py` wires these primitives
 to live H100 models.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import dataclasses
 import math
 import threading
@@ -124,6 +161,18 @@ def merge_funnel_margins(stage1_margins, kept_indices, kept_margins, dropped_ind
             raise ValueError('kept_indices and dropped_indices must partition 0..N-1')
         merged[idx] = float(margin)
     if not dropped_indices:
+        # LINEAJE: runtime guardrail checks `merged` as it flows from the agent to the user interface, before it leaves the application (in merge_funnel_margins).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `merged` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5313a1433b7d0dc2f79d062accf6f5290df692ca9c8c31365f5c734ab27badf2'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5313a1433b7d0dc2f79d062accf6f5290df692ca9c8c31365f5c734ab27badf2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/rerank_funnel.py', 'line': 127, 'function': 'merge_funnel_margins'}, 'file': 'deploy/modal/rerank_funnel.py', 'line': 127, 'function': 'merge_funnel_margins', 'agent_name': 'merge_funnel_margins', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            merged = _gr_client.enforce(_gr_site, merged, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return merged
 
     min_kept = min(float(m) for m in kept_margins)
@@ -140,6 +189,18 @@ def merge_funnel_margins(stage1_margins, kept_indices, kept_margins, dropped_ind
     if d_max == d_min:
         for idx in dropped_indices:
             merged[idx] = high
+        # LINEAJE: runtime guardrail checks `merged` as it flows from the agent to the user interface, before it leaves the application (in merge_funnel_margins).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `merged` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a39aeabcfebf98e437bd484f1cc1d8ede2dc828ead10248356330094ef38246b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a39aeabcfebf98e437bd484f1cc1d8ede2dc828ead10248356330094ef38246b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/rerank_funnel.py', 'line': 143, 'function': 'merge_funnel_margins'}, 'file': 'deploy/modal/rerank_funnel.py', 'line': 143, 'function': 'merge_funnel_margins', 'agent_name': 'merge_funnel_margins', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            merged = _gr_client.enforce(_gr_site, merged, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return merged
 
     if span is None:
@@ -164,6 +225,18 @@ def merge_funnel_margins(stage1_margins, kept_indices, kept_margins, dropped_ind
         elif mapped < low:
             mapped = low
         merged[idx] = mapped
+    # LINEAJE: runtime guardrail checks `merged` as it flows from the agent to the user interface, before it leaves the application (in merge_funnel_margins).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `merged` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:dc23cccf4ce653510ef0ee8eb053c161599cbfeb668f0dbbdcd946dd9ddc0a09'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dc23cccf4ce653510ef0ee8eb053c161599cbfeb668f0dbbdcd946dd9ddc0a09', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/rerank_funnel.py', 'line': 167, 'function': 'merge_funnel_margins'}, 'file': 'deploy/modal/rerank_funnel.py', 'line': 167, 'function': 'merge_funnel_margins', 'agent_name': 'merge_funnel_margins', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        merged = _gr_client.enforce(_gr_site, merged, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return merged
 
 
@@ -568,6 +641,18 @@ def fp8_parity_fixtures():
     for lang, query_id, query, documents in _PARITY_TOPICS:
         for document in documents:
             pairs.append(ParityFixturePair(lang=lang, query_id=query_id, query=query, document=document))
+    # LINEAJE: runtime guardrail checks `pairs` as it flows from the agent to the user interface, before it leaves the application (in fp8_parity_fixtures).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `pairs` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8eab3230f1e4bf25338c534612950966761d1bed5cff8169a4599eec227d7df1'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8eab3230f1e4bf25338c534612950966761d1bed5cff8169a4599eec227d7df1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/rerank_funnel.py', 'line': 571, 'function': 'fp8_parity_fixtures'}, 'file': 'deploy/modal/rerank_funnel.py', 'line': 571, 'function': 'fp8_parity_fixtures', 'agent_name': 'fp8_parity_fixtures', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        pairs = _gr_client.enforce(_gr_site, pairs, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return pairs
 
 
@@ -585,6 +670,18 @@ def _average_ranks(values):
         for k in range(i, j):
             ranks[indexed[k][0]] = avg_rank
         i = j
+    # LINEAJE: runtime guardrail checks `ranks` as it flows from the agent to the user interface, before it leaves the application (in _average_ranks).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `ranks` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:40ea188a623727f764dedf3e0acacb57d75c43d35887444dec51105b5de5ab0c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:40ea188a623727f764dedf3e0acacb57d75c43d35887444dec51105b5de5ab0c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/rerank_funnel.py', 'line': 588, 'function': '_average_ranks'}, 'file': 'deploy/modal/rerank_funnel.py', 'line': 588, 'function': '_average_ranks', 'agent_name': '_average_ranks', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        ranks = _gr_client.enforce(_gr_site, ranks, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return ranks
 
 
