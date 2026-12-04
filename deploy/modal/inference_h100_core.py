@@ -6,6 +6,43 @@ cross-request length bucketing and a closed-loop AIMD bulk throttle, the `/v1/cl
 contract with Platt calibration, Prometheus exposition and the authenticated ASGI boundary.
 `inference_h100.py` wires these pieces to the real models. See that file for the operator guide.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import asyncio
 import base64
 import bisect
@@ -47,6 +84,18 @@ def validate_gpu_spec(gpu):
     """Exactly one H100: reject GPU counts, fallback lists and other GPU types."""
     if gpu not in (GPU_TYPE, f'{GPU_TYPE}:1'):
         raise ValueError('the unified server runs on exactly one H100 (gpu="H100")')
+    # LINEAJE: runtime guardrail checks `gpu` as it flows from the agent to the user interface, before it leaves the application (in validate_gpu_spec).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `gpu` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:db033922fba20cbb293e1a8b4fd1fc975c0c38e5f80e203b9380290959067233'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:db033922fba20cbb293e1a8b4fd1fc975c0c38e5f80e203b9380290959067233', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 50, 'function': 'validate_gpu_spec'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 50, 'function': 'validate_gpu_spec', 'agent_name': 'validate_gpu_spec', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        gpu = _gr_client.enforce(_gr_site, gpu, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return gpu
 
 
@@ -130,6 +179,18 @@ def plan_microbatches(lengths, token_budget):
             current.append(index)
         if current:
             batches.append(current)
+    # LINEAJE: runtime guardrail checks `batches` as it flows from the agent to the user interface, before it leaves the application (in plan_microbatches).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `batches` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1e6a622accde4873a5dd2f652986681e5929194374e99817ba60683d4b0d743d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1e6a622accde4873a5dd2f652986681e5929194374e99817ba60683d4b0d743d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 133, 'function': 'plan_microbatches'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 133, 'function': 'plan_microbatches', 'agent_name': 'plan_microbatches', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        batches = _gr_client.enforce(_gr_site, batches, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return batches
 
 
@@ -481,6 +542,18 @@ class PriorityScheduler:
             if held is not None and held.lane is lane:
                 heads.append(min(unit.enqueued for unit in held.units))
             if heads and (now - min(heads)) * 1000.0 >= limit_ms:
+                # LINEAJE: runtime guardrail checks `lane` as it flows from the agent to the user interface, before it leaves the application (in PriorityScheduler._aged_lane).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `lane` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:20ac228cf4563b0f362c57bb5b8d6578ee1fb1b2ade90be1449efa74f5c31481'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:20ac228cf4563b0f362c57bb5b8d6578ee1fb1b2ade90be1449efa74f5c31481', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 484, 'function': 'PriorityScheduler._aged_lane'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 484, 'function': '_aged_lane', 'agent_name': 'PriorityScheduler', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    lane = _gr_client.enforce(_gr_site, lane, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return lane
         return None
 
@@ -501,10 +574,34 @@ class PriorityScheduler:
         for lane in self._lane_order(aged):
             if held is not None and held.lane is lane:
                 self._record_dispatch(held)
+                # LINEAJE: runtime guardrail checks `held` as it flows from the agent to the user interface, before it leaves the application (in PriorityScheduler.next_slice).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `held` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:412d7ac83fce108edf667d4f6e3139476b1a233a1f2965656c39cfa7bcd4ddf5'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:412d7ac83fce108edf667d4f6e3139476b1a233a1f2965656c39cfa7bcd4ddf5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 504, 'function': 'PriorityScheduler.next_slice'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 504, 'function': 'next_slice', 'agent_name': 'PriorityScheduler', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    held = _gr_client.enforce(_gr_site, held, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return held
             piece = self._take(lane)
             if piece is not None:
                 self._record_dispatch(piece)
+                # LINEAJE: runtime guardrail checks `piece` as it flows from the agent to the user interface, before it leaves the application (in PriorityScheduler.next_slice).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `piece` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:d462502eb992c7c4575f272111b8e8934133d72ad5fe2a2d33def1231b1c97c6'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d462502eb992c7c4575f272111b8e8934133d72ad5fe2a2d33def1231b1c97c6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 508, 'function': 'PriorityScheduler.next_slice'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 508, 'function': 'next_slice', 'agent_name': 'PriorityScheduler', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    piece = _gr_client.enforce(_gr_site, piece, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return piece
         return None
 
@@ -856,6 +953,18 @@ def fit_elastic_text(text, build_prompts, count_tokens, encode, decode, max_toke
     """
     over = max(count_tokens(build_prompts(text))) - max_tokens
     if over <= 0:
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in fit_elastic_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:adbb172ff1ff25a7b7b4ae85040f50ab5bf7f6a3e64aef6a1d6a41215233f9cb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:adbb172ff1ff25a7b7b4ae85040f50ab5bf7f6a3e64aef6a1d6a41215233f9cb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 859, 'function': 'fit_elastic_text'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 859, 'function': 'fit_elastic_text', 'agent_name': 'fit_elastic_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     ids = encode(text)
     keep = len(ids) - over
@@ -863,6 +972,18 @@ def fit_elastic_text(text, build_prompts, count_tokens, encode, decode, max_toke
         candidate = decode(ids[:keep])
         over = max(count_tokens(build_prompts(candidate))) - max_tokens
         if over <= 0:
+            # LINEAJE: runtime guardrail checks `candidate` as it flows from the agent to the user interface, before it leaves the application (in fit_elastic_text).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `candidate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:520068128f2c6d73fe1485c5ac8bcbcab9586fc4b8f4f65958024afa085d5846'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:520068128f2c6d73fe1485c5ac8bcbcab9586fc4b8f4f65958024afa085d5846', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 866, 'function': 'fit_elastic_text'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 866, 'function': 'fit_elastic_text', 'agent_name': 'fit_elastic_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                candidate = _gr_client.enforce(_gr_site, candidate, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return candidate
         keep -= over  # re-tokenizing the cut text can differ by a token or two at the seam
     return '' if max(count_tokens(build_prompts(''))) <= max_tokens else None
@@ -943,6 +1064,18 @@ def prepare_image(image_bytes, max_edge=emb.DEFAULT_IMAGE_MAX_EDGE):
             raise emb.InvalidRequest('input') from None
         finally:
             rgb.close()
+    # LINEAJE: runtime guardrail checks `rgb` as it flows from the agent to the user interface, before it leaves the application (in prepare_image).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `rgb` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d2da14dd77f2b10a81227bb70e9b136149407991e82a0fa59448023ede3bafee'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d2da14dd77f2b10a81227bb70e9b136149407991e82a0fa59448023ede3bafee', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 946, 'function': 'prepare_image'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 946, 'function': 'prepare_image', 'agent_name': 'prepare_image', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        rgb = _gr_client.enforce(_gr_site, rgb, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return rgb
 
 
@@ -1011,12 +1144,34 @@ def validate_mm_image_max_edge(value):
     if type(value) is not int or not MM_MIN_IMAGE_EDGE <= value <= MM_MAX_IMAGE_EDGE:
         raise ValueError(
             f'MM_IMAGE_MAX_EDGE must be an integer between {MM_MIN_IMAGE_EDGE} and {MM_MAX_IMAGE_EDGE}')
+    # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in validate_mm_image_max_edge).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:79ec808d1452aadd2e2b41ad4f444efbd06b403694a988249c2f5fea92e65f03'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:79ec808d1452aadd2e2b41ad4f444efbd06b403694a988249c2f5fea92e65f03', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1014, 'function': 'validate_mm_image_max_edge'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1014, 'function': 'validate_mm_image_max_edge', 'agent_name': 'validate_mm_image_max_edge', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return value
 
 
 def mm_image_max_edge_from_env(env=None):
     """Read and validate `MM_IMAGE_MAX_EDGE` (default `MM_DEFAULT_IMAGE_EDGE` = 512)."""
     raw = (os.environ if env is None else env).get('MM_IMAGE_MAX_EDGE')
+    # LINEAJE: runtime guardrail checks `raw` as it flows from an external API to the agent, after the tool returns (in mm_image_max_edge_from_env).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `raw` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:312183a026ef4ae73737c8401f805a4ba134319566a5796529fde31c695ae9ca'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:312183a026ef4ae73737c8401f805a4ba134319566a5796529fde31c695ae9ca', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1019, 'function': 'mm_image_max_edge_from_env'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1019, 'function': 'mm_image_max_edge_from_env', 'agent_name': 'mm_image_max_edge_from_env', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        raw = _gr_client.enforce(_gr_site, raw, content_type='application/json', variable_name='raw', source_file=__file__, before_line=1019)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     if raw is None:
         return MM_DEFAULT_IMAGE_EDGE
     if not isinstance(raw, str) or not raw.strip():
@@ -1068,6 +1223,18 @@ def mm_aspect_config_from_env(env=None):
     def number(name, cast, default, valid, bounds):
         raw = env.get(name)
         if raw is None:
+            # LINEAJE: runtime guardrail checks `default` as it flows from the agent to the user interface, before it leaves the application (in MultimodalAspectConfig.number).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `default` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d3292b7a9e388f8395d41d82ceb65023bfb7ebb33c2b5ab6a1c3ad4f7371f1b9'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d3292b7a9e388f8395d41d82ceb65023bfb7ebb33c2b5ab6a1c3ad4f7371f1b9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1071, 'function': 'mm_aspect_config_from_env.number'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1071, 'function': 'number', 'agent_name': 'MultimodalAspectConfig', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                default = _gr_client.enforce(_gr_site, default, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return default
         try:
             value = cast(raw.strip())
@@ -1075,6 +1242,18 @@ def mm_aspect_config_from_env(env=None):
             raise ValueError(f'{name} must be {bounds}') from None
         if not valid(value):
             raise ValueError(f'{name} must be {bounds}')
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in MultimodalAspectConfig.number).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:93982b12748e984eb8335cbf9f4d71891ccd8f9a324cb7aa54c1a3133b8e35ce'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:93982b12748e984eb8335cbf9f4d71891ccd8f9a324cb7aa54c1a3133b8e35ce', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1078, 'function': 'mm_aspect_config_from_env.number'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1078, 'function': 'number', 'agent_name': 'MultimodalAspectConfig', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     instruction = env.get('MM_ASPECT_INSTRUCTION', MM_ASPECT_INSTRUCTION)
@@ -1155,6 +1334,18 @@ def _mm_text(value, limit, param, *, required):
 def sniff_image_type(data):
     for magic, media_type in _IMAGE_MAGIC:
         if data.startswith(magic):
+            # LINEAJE: runtime guardrail checks `media_type` as it flows from the agent to the user interface, before it leaves the application (in sniff_image_type).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `media_type` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8bce03db700f073c059e1ce7c4bef923a21c94d5fea92ce5a2dccbcbdd5606ec'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8bce03db700f073c059e1ce7c4bef923a21c94d5fea92ce5a2dccbcbdd5606ec', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1158, 'function': 'sniff_image_type'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1158, 'function': 'sniff_image_type', 'agent_name': 'sniff_image_type', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                media_type = _gr_client.enforce(_gr_site, media_type, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return media_type
     if len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP':
         return 'image/webp'
@@ -1180,6 +1371,18 @@ def _mm_image(value):
     sniffed = sniff_image_type(data)
     if not data or len(data) > MM_MAX_IMAGE_BYTES or sniffed is None or media_type not in (None, sniffed):
         raise InvalidRequest('documents')
+    # LINEAJE: runtime guardrail checks `data` as it flows from the agent to the user interface, before it leaves the application (in _mm_image).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `data` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:116f1e1cce12ba807cc2220d8ca365214237f74e0e39a74eee60fddfdb217d20'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:116f1e1cce12ba807cc2220d8ca365214237f74e0e39a74eee60fddfdb217d20', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1183, 'function': '_mm_image'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1183, 'function': '_mm_image', 'agent_name': '_mm_image', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        data = _gr_client.enforce(_gr_site, data, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return data
 
 
@@ -1210,6 +1413,18 @@ def _mm_bool(body, name):
     value = body.get(name, False)
     if type(value) is not bool:
         raise InvalidRequest(name)
+    # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _mm_bool).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4871ccb1c5e5739a7159aeb6367b8c318df733d37a1355c0cbd09bd3bdf507d7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4871ccb1c5e5739a7159aeb6367b8c318df733d37a1355c0cbd09bd3bdf507d7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1213, 'function': '_mm_bool'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1213, 'function': '_mm_bool', 'agent_name': '_mm_bool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return value
 
 
@@ -1328,6 +1543,18 @@ def prepare_mm_image(image_bytes, max_edge=None):
     rgb = _open_rgb_image(image_bytes)
     height, width = smart_resize(rgb.height, rgb.width, max_pixels=edge * edge)
     if (height, width) == (rgb.height, rgb.width):
+        # LINEAJE: runtime guardrail checks `rgb` as it flows from the agent to the user interface, before it leaves the application (in prepare_mm_image).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `rgb` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b1c8a2b42c6ee238e61aa4ae49de82f210c62da45dcc45b7a5aa92f93245ce0f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b1c8a2b42c6ee238e61aa4ae49de82f210c62da45dcc45b7a5aa92f93245ce0f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1331, 'function': 'prepare_mm_image'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1331, 'function': 'prepare_mm_image', 'agent_name': 'prepare_mm_image', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            rgb = _gr_client.enforce(_gr_site, rgb, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return rgb
     try:
         return rgb.resize((width, height), Image.Resampling.BICUBIC)
@@ -1366,6 +1593,18 @@ def mm_shared_text_prefix_len(sequences, stop_token_ids=(), *, min_suffix_len=1,
                     break
             if prefix_len <= 0:
                 break
+    # LINEAJE: runtime guardrail checks `prefix_len` as it flows from the agent to the user interface, before it leaves the application (in mm_shared_text_prefix_len).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `prefix_len` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8721d34037a96b65e8e1764f1acf3f7ee12d01f300900c3fff3ded31827e2b8e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8721d34037a96b65e8e1764f1acf3f7ee12d01f300900c3fff3ded31827e2b8e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1369, 'function': 'mm_shared_text_prefix_len'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1369, 'function': 'mm_shared_text_prefix_len', 'agent_name': 'mm_shared_text_prefix_len', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        prefix_len = _gr_client.enforce(_gr_site, prefix_len, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return prefix_len
 
 
@@ -1428,6 +1667,18 @@ def mm_margins(rows, count):
     margins = [rr.logit_margin(row) for row in rows]
     if any(len(row) != 2 or not math.isfinite(margin) for row, margin in zip(rows, margins)):
         raise RuntimeError('non-finite multimodal margins')
+    # LINEAJE: runtime guardrail checks `margins` as it flows from the agent to the user interface, before it leaves the application (in mm_margins).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `margins` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:371e1bcec9192f375b42c09354bb762ac6acc0646aa18077fd53afa8b3c82dfd'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:371e1bcec9192f375b42c09354bb762ac6acc0646aa18077fd53afa8b3c82dfd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1431, 'function': 'mm_margins'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1431, 'function': 'mm_margins', 'agent_name': 'mm_margins', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        margins = _gr_client.enforce(_gr_site, margins, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return margins
 
 
@@ -1491,6 +1742,18 @@ def mm_response_ranks(margins, request, aspect_status=None):
             rank['aspect_verified'] = aspect_status == MM_ASPECT_VERIFIED
             rank['aspect_status'] = aspect_status
         ranks.append(rank)
+    # LINEAJE: runtime guardrail checks `ranks` as it flows from the agent to the user interface, before it leaves the application (in mm_response_ranks).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `ranks` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7b095e9f1512b0cf13fbd155315ced548632f535dcd88a437434dc105462bb0a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7b095e9f1512b0cf13fbd155315ced548632f535dcd88a437434dc105462bb0a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1494, 'function': 'mm_response_ranks'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1494, 'function': 'mm_response_ranks', 'agent_name': 'mm_response_ranks', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        ranks = _gr_client.enforce(_gr_site, ranks, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return ranks
 
 
@@ -1573,6 +1836,21 @@ class InferenceFrontend:
                     result.close()
             invalid = [error for error in errors if isinstance(error, (emb.InvalidRequest, InvalidRequest))]
             raise (invalid or errors)[0]
+        # LINEAJE: runtime guardrail checks `results` as it flows from the agent to the user interface, before it leaves the application (in InferenceFrontend._prepare_images).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `results` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:89253b2d4d578ff1f151f0601c3e8fe8cd4fc7f7de0dfa794ff6234ffc76e4c4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:89253b2d4d578ff1f151f0601c3e8fe8cd4fc7f7de0dfa794ff6234ffc76e4c4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1576, 'function': 'InferenceFrontend._prepare_images'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1576, 'function': '_prepare_images', 'agent_name': 'InferenceFrontend', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            results = await _gr_client.aenforce(_gr_site, results, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return results
 
     async def embed(self, items, lane):
@@ -1638,6 +1916,21 @@ class InferenceFrontend:
         if margins is None:
             return None
         if not request.aspect_verify:
+            # LINEAJE: runtime guardrail checks `margins` as it flows from the agent to the user interface, before it leaves the application (in InferenceFrontend.rerank_multimodal).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `margins` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:34daf81cbe6f8499d1e129d6887a3411a8bb1d1caedde2831e0a8def009fd154'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:34daf81cbe6f8499d1e129d6887a3411a8bb1d1caedde2831e0a8def009fd154', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1641, 'function': 'InferenceFrontend.rerank_multimodal'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1641, 'function': 'rerank_multimodal', 'agent_name': 'InferenceFrontend', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                margins = await _gr_client.aenforce(_gr_site, margins, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return margins
         aspect = self._mm_aspect
         entity = mm_entity_query(request.aspects)
@@ -1771,6 +2064,18 @@ def from_wire(value):
         raise Overloaded(value['overloaded'])
     if isinstance(value, dict) and 'invalid' in value:
         raise emb.InvalidRequest(value['invalid'])
+    # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in from_wire).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1e588386b63757937366ea98c7920c66ad4afbe11e2cc34de9cf208bcbc945bb'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1e588386b63757937366ea98c7920c66ad4afbe11e2cc34de9cf208bcbc945bb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1774, 'function': 'from_wire'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1774, 'function': 'from_wire', 'agent_name': 'from_wire', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return value
 
 
@@ -1900,6 +2205,19 @@ def create_app(token, backend, *, embedder_revision=emb.REVISION, reranker_model
             await send({'type': 'http.response.body', 'body': raw})
 
         async def reply(status, body, extra=()):
+            # LINEAJE: runtime guardrail checks `body` as it flows from the agent to an external endpoint, before it leaves the application (in _ClientDisconnected.reply).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `body` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:84eb2fa079ec62ad23e84b1f169f9d10ffdcecc63cfd1ce7b587946e351f9e9a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:84eb2fa079ec62ad23e84b1f169f9d10ffdcecc63cfd1ce7b587946e351f9e9a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 1903, 'function': 'create_app.app.reply'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 1903, 'function': 'reply', 'agent_name': '_ClientDisconnected', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                body = await _gr_client.aenforce(_gr_site, body, content_type='application/json', variable_name='body', source_file=__file__, before_line=1903)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             await respond(status, json.dumps(body, allow_nan=False).encode(), extra=extra)
 
         async def error(status, code, param=None, extra=()):
@@ -2034,8 +2352,33 @@ def create_app(token, backend, *, embedder_revision=emb.REVISION, reranker_model
         if result is None:
             param = {'/v1/embeddings-paired': 'input', '/rerank': 'texts',
                      MM_RERANK_ROUTE: 'documents'}.get(path, 'article')
+            # LINEAJE: runtime guardrail checks `param` as it flows from an external API to the agent, after the tool returns (in _ClientDisconnected.error).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `param` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:58daa2e7cc7910b82680f78800ebad5340e58125900ccf762af285f90472bd8c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:58daa2e7cc7910b82680f78800ebad5340e58125900ccf762af285f90472bd8c', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 2035, 'function': 'create_app.app'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 2035, 'function': 'error', 'agent_name': '_ClientDisconnected', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                param = await _gr_client.aenforce(_gr_site, param, content_type='application/json', variable_name='param', source_file=__file__, before_line=2035)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             await error(400, 'input_too_long', param)
             return
         await reply(200, result)
 
+    # LINEAJE: runtime guardrail checks `app` as it flows from the agent to the user interface, before it leaves the application (in create_app).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c2b60f17dfa2a422427de41c29b2e352eadd9d5191c7f1436249797add6d7ce5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c2b60f17dfa2a422427de41c29b2e352eadd9d5191c7f1436249797add6d7ce5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/inference_h100_core.py', 'line': 2041, 'function': 'create_app'}, 'file': 'deploy/modal/inference_h100_core.py', 'line': 2041, 'function': 'create_app', 'agent_name': 'create_app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        app = _gr_client.enforce(_gr_site, app, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return app

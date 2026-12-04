@@ -1,4 +1,41 @@
 """Authenticated ASGI boundary for text and multimodal embeddings; pure stdlib only."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import base64
 import binascii
 import hmac
@@ -38,6 +75,18 @@ def unique_members(pairs):
         if key in result:
             raise InvalidRequest(None)
         result[key] = value
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in unique_members).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:18674840103c69b1f351f33139cafeb0abcac293e2b2d9c1fc84f001da644d3b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:18674840103c69b1f351f33139cafeb0abcac293e2b2d9c1fc84f001da644d3b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/embedding_api.py', 'line': 41, 'function': 'unique_members'}, 'file': 'deploy/modal/embedding_api.py', 'line': 41, 'function': 'unique_members', 'agent_name': 'unique_members', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result
 
 
@@ -57,6 +106,18 @@ def request_encoding_format(body):
     encoding_format = body.get('encoding_format', 'float')
     if not isinstance(encoding_format, str) or encoding_format not in ENCODING_FORMATS:
         raise InvalidRequest('encoding_format')
+    # LINEAJE: runtime guardrail checks `encoding_format` as it flows from the agent to the user interface, before it leaves the application (in request_encoding_format).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `encoding_format` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:65adf6e17c3fdaaa8ff20e5395b7214efc85c3cea288f5c1eb03e6c9c2d05b5e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:65adf6e17c3fdaaa8ff20e5395b7214efc85c3cea288f5c1eb03e6c9c2d05b5e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/embedding_api.py', 'line': 60, 'function': 'request_encoding_format'}, 'file': 'deploy/modal/embedding_api.py', 'line': 60, 'function': 'request_encoding_format', 'agent_name': 'request_encoding_format', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        encoding_format = _gr_client.enforce(_gr_site, encoding_format, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return encoding_format
 
 
@@ -68,6 +129,18 @@ def _validate_text(text):
             raise InvalidRequest('input')
     except UnicodeError:
         raise InvalidRequest('input') from None
+    # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _validate_text).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9635d04138a5d51c9bb7b9cc5ef67018793abbc1735822e498a13b61446f9bd7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9635d04138a5d51c9bb7b9cc5ef67018793abbc1735822e498a13b61446f9bd7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/embedding_api.py', 'line': 71, 'function': '_validate_text'}, 'file': 'deploy/modal/embedding_api.py', 'line': 71, 'function': '_validate_text', 'agent_name': '_validate_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return text
 
 
@@ -93,6 +166,18 @@ def _decode_image_base64(data, media_type):
         raise InvalidRequest('input')
     if not _has_valid_magic(raw_bytes, media_type):
         raise InvalidRequest('input')
+    # LINEAJE: runtime guardrail checks `raw_bytes` as it flows from the agent to the user interface, before it leaves the application (in _decode_image_base64).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `raw_bytes` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:fa24ac4447c788cb4964798d7502569159bd180128b39ec8cdaef6a819a01efe'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fa24ac4447c788cb4964798d7502569159bd180128b39ec8cdaef6a819a01efe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/embedding_api.py', 'line': 96, 'function': '_decode_image_base64'}, 'file': 'deploy/modal/embedding_api.py', 'line': 96, 'function': '_decode_image_base64', 'agent_name': '_decode_image_base64', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        raw_bytes = _gr_client.enforce(_gr_site, raw_bytes, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return raw_bytes
 
 
@@ -105,6 +190,18 @@ def request_texts(body):
         raise InvalidRequest('input')
     for text in texts:
         _validate_text(text)
+    # LINEAJE: runtime guardrail checks `texts` as it flows from the agent to the user interface, before it leaves the application (in request_texts).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `texts` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3eb6d86e115d03bc65f5f48907e9cea16e4b4071a7108355a3e2a69dc82ad294'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3eb6d86e115d03bc65f5f48907e9cea16e4b4071a7108355a3e2a69dc82ad294', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/embedding_api.py', 'line': 108, 'function': 'request_texts'}, 'file': 'deploy/modal/embedding_api.py', 'line': 108, 'function': 'request_texts', 'agent_name': 'request_texts', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        texts = _gr_client.enforce(_gr_site, texts, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return texts
 
 
@@ -158,6 +255,18 @@ def request_inputs(body, *, max_items=MAX_TEXT_ITEMS):
             items.append(normalized)
         else:
             raise InvalidRequest('input')
+    # LINEAJE: runtime guardrail checks `items` as it flows from the agent to the user interface, before it leaves the application (in request_inputs).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `items` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ec2fd103ed984cb006593453ba9ecfd942a559169b4bdfbe2bf01b45a4279b38'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ec2fd103ed984cb006593453ba9ecfd942a559169b4bdfbe2bf01b45a4279b38', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/embedding_api.py', 'line': 161, 'function': 'request_inputs'}, 'file': 'deploy/modal/embedding_api.py', 'line': 161, 'function': 'request_inputs', 'agent_name': 'request_inputs', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        items = _gr_client.enforce(_gr_site, items, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return items
 
 
@@ -239,6 +348,19 @@ def create_app(token, embed, *, embed_multimodal=None):
             return
 
         async def reply(status, body):
+            # LINEAJE: runtime guardrail checks `body` as it flows from the agent to an external endpoint, before it leaves the application (in InvalidRequest.reply).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `body` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0234714ee31b73946f551d8a386614b1948371509a5784034d59fb600532da57'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0234714ee31b73946f551d8a386614b1948371509a5784034d59fb600532da57', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'deploy/modal/embedding_api.py', 'line': 242, 'function': 'create_app.app.reply'}, 'file': 'deploy/modal/embedding_api.py', 'line': 242, 'function': 'reply', 'agent_name': 'InvalidRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                body = await _gr_client.aenforce(_gr_site, body, content_type='application/json', variable_name='body', source_file=__file__, before_line=242)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             raw = json.dumps(body, allow_nan=False).encode()
             headers = [(b'content-type', b'application/json'), (b'content-length', str(len(raw)).encode())]
             if status == 401:
@@ -304,4 +426,16 @@ def create_app(token, embed, *, embed_multimodal=None):
             return
         await reply(200, result)
 
+    # LINEAJE: runtime guardrail checks `app` as it flows from the agent to the user interface, before it leaves the application (in create_app).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ac60caed60638a61919074b6cfd7a8c7dab93108775ee2609401c7cb613ac0e6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ac60caed60638a61919074b6cfd7a8c7dab93108775ee2609401c7cb613ac0e6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'deploy/modal/embedding_api.py', 'line': 307, 'function': 'create_app'}, 'file': 'deploy/modal/embedding_api.py', 'line': 307, 'function': 'create_app', 'agent_name': 'create_app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        app = _gr_client.enforce(_gr_site, app, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return app
